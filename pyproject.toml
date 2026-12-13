@@ -1,0 +1,54 @@
+[project]
+name = "mcp-server-homebox"
+version = "0.0.0"
+description = "MCP server for HomeBox: search items and read locations, read-only"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Chris Clonch", email = "chris@theclonchs.com" }]
+keywords = ["homebox", "inventory", "home", "mcp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    # 2.x: MCPServer, and only ToolError messages reach the model (server.py).
+    "mcp[cli]>=2.2,<3",
+    # Already a transitive dependency of mcp; declared because client.py uses it directly.
+    "httpx>=0.28",
+]
+
+[project.urls]
+Homepage = "https://github.com/cacack/mcp-server-homebox"
+Repository = "https://github.com/cacack/mcp-server-homebox"
+Issues = "https://github.com/cacack/mcp-server-homebox/issues"
+
+[project.scripts]
+mcp-server-homebox = "mcp_server_homebox.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_server_homebox"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "acceptance: end-to-end tests that hit a live HomeBox instance (require credentials; opt in with --run-acceptance)",
+]
+addopts = "--strict-markers"
