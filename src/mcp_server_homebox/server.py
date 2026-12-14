@@ -1,8 +1,10 @@
-"""MCP server exposing a HomeBox inventory, read-only.
+"""MCP server exposing a HomeBox inventory, read-only by default.
 
-Four tools: homebox_search, homebox_get, homebox_locations, homebox_tags.
-Nothing here writes: the client can only send GET. Ids are checked against an
-allowlist before they go into a request path, so none can reach another endpoint.
+Four read tools: homebox_search, homebox_get, homebox_locations, homebox_tags.
+Two narrow write tools, homebox_create_item and homebox_move_item, are
+registered only when HOMEBOX_ALLOW_WRITES=1; without it the client refuses
+anything but GET as well. Nothing deletes. Ids are checked against an allowlist
+before they go into a request path, so none can reach another endpoint.
 
 Errors meant for the model are raised as ToolError: mcp 2 hides the message of any
 other exception behind a generic "Error executing tool".
@@ -137,6 +139,60 @@ def homebox_tags() -> list[dict[str, Any]]:
     """All tags, as {id, name, description}."""
     tags = client.get_client().get("tags")
     return [{k: t[k] for k in ("id", "name", "description") if t.get(k)} for t in tags]
+
+
+def _created_path(entity_id: str) -> str:
+    return _path_text(client.get_client().get(f"entities/{entity_id}/path"))
+
+
+def homebox_create_item(
+    name: str,
+    parent_id: str,
+    quantity: float = 1,
+    description: str = "",
+    tag_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Create an item inside a location (or another item). Writes to HomeBox.
+
+    ``parent_id`` is the id of the location it lives in; find it with
+    homebox_locations. Search first so you don't create a duplicate.
+    Returns {id, name, path}.
+    """
+    name = name.strip()
+    if not name:
+        raise ToolError("name is empty")
+    _check_id(parent_id, "parent_id")
+    for t in tag_ids or []:
+        _check_id(t, "tag_id")
+    body: dict[str, Any] = {"name": name, "parentId": parent_id, "quantity": quantity}
+    if description.strip():
+        body["description"] = description.strip()
+    if tag_ids:
+        body["tagIds"] = list(tag_ids)
+    e = client.get_client().post("entities", body)
+    return {"id": e.get("id"), "name": e.get("name"), "path": _created_path(e["id"])}
+
+
+def homebox_move_item(
+    entity_id: str, parent_id: str, quantity: float | None = None
+) -> dict[str, Any]:
+    """Move an item into another location, optionally setting its quantity. Writes to HomeBox.
+
+    Returns {id, path} with the new location path.
+    """
+    _check_id(entity_id, "entity_id")
+    _check_id(parent_id, "parent_id")
+    body: dict[str, Any] = {"id": entity_id, "parentId": parent_id}
+    if quantity is not None:
+        body["quantity"] = quantity
+    client.get_client().patch(f"entities/{entity_id}", body)
+    return {"id": entity_id, "path": _created_path(entity_id)}
+
+
+WRITE_TOOLS = (homebox_create_item, homebox_move_item)
+if client.writes_enabled():
+    for _tool in WRITE_TOOLS:
+        mcp.tool()(_tool)
 
 
 def main() -> None:
