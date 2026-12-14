@@ -1,6 +1,6 @@
 # mcp-server-homebox
 
-A read-only [MCP](https://modelcontextprotocol.io) server for
+A read-only-by-default [MCP](https://modelcontextprotocol.io) server for
 [HomeBox](https://github.com/sysadminsmedia/homebox), the home inventory app.
 Ask "where is the ladder?" and get the location path back.
 
@@ -15,9 +15,17 @@ Requires HomeBox 0.26 or later (the unified entities API).
 | `homebox_locations` | The location tree |
 | `homebox_tags` | All tags |
 
-Nothing writes. HomeBox API keys have no scopes (a key can do anything its
-user can), so the server enforces read-only itself: its HTTP client can only
-send GET.
+Two narrow write tools exist, off by default:
+
+| Tool | What it does |
+|---|---|
+| `homebox_create_item` | Create an item inside a location |
+| `homebox_move_item` | Move an item to another location, optionally setting its quantity |
+
+They're registered only when `HOMEBOX_ALLOW_WRITES=1` is set. Without it the
+server is read-only: HomeBox API keys have no scopes (a key can do anything
+its user can), so the server enforces it itself, and its HTTP client refuses
+anything but GET. Nothing ever deletes.
 
 ## Setup
 

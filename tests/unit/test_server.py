@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import importlib
+import json
+
 import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from mcp_server_homebox import server
+from mcp_server_homebox import client, server
 
 GARAGE = {"id": "loc-garage", "name": "Garage"}
 SHELF = {"id": "loc-shelf", "name": "Shelf 2", "parent": GARAGE}
@@ -113,3 +117,78 @@ def test_every_tool_only_sends_get(api):
     server.homebox_locations()
     server.homebox_tags()
     assert {r.method for r in api.requests} == {"GET"}
+
+
+def _tool_names() -> set[str]:
+    return {t.name for t in asyncio.run(server.mcp.list_tools())}
+
+
+def test_write_tools_absent_by_default():
+    names = _tool_names()
+    assert {"homebox_search", "homebox_get", "homebox_locations", "homebox_tags"} <= names
+    assert not names & {"homebox_create_item", "homebox_move_item"}
+
+
+def test_write_tools_registered_when_allowed(monkeypatch):
+    monkeypatch.setenv("HOMEBOX_ALLOW_WRITES", "1")
+    try:
+        assert {"homebox_create_item", "homebox_move_item"} <= _tool_names_after_reload()
+    finally:
+        monkeypatch.delenv("HOMEBOX_ALLOW_WRITES")
+        importlib.reload(server)
+
+
+def _tool_names_after_reload() -> set[str]:
+    importlib.reload(server)
+    return _tool_names()
+
+
+@pytest.fixture
+def writable(api, monkeypatch):
+    monkeypatch.setattr(client.get_client(), "allow_writes", True)
+    return api
+
+
+def test_create_item_body_and_path(writable):
+    writable.routes["entities"] = httpx.Response(201, json={"id": "new1", "name": "Ladder"})
+    writable.routes["entities/new1/path"] = httpx.Response(
+        200, json=[GARAGE, SHELF, {"id": "new1", "name": "Ladder"}]
+    )
+    out = server.homebox_create_item(" Ladder ", "loc-shelf", 2, "aluminum", ["t1"])
+    post = writable.requests[0]
+    assert post.method == "POST"
+    assert json.loads(post.content) == {
+        "name": "Ladder",
+        "parentId": "loc-shelf",
+        "quantity": 2,
+        "description": "aluminum",
+        "tagIds": ["t1"],
+    }
+    assert out == {"id": "new1", "name": "Ladder", "path": "Garage > Shelf 2 > Ladder"}
+
+
+def test_move_item_body_and_path(writable):
+    writable.routes["entities/item-ladder"] = httpx.Response(200, json=LADDER)
+    writable.routes["entities/item-ladder/path"] = httpx.Response(
+        200, json=[GARAGE, {"id": "item-ladder", "name": "Ladder"}]
+    )
+    out = server.homebox_move_item("item-ladder", "loc-garage")
+    patch = writable.requests[0]
+    assert patch.method == "PATCH"
+    assert json.loads(patch.content) == {"id": "item-ladder", "parentId": "loc-garage"}
+    assert out == {"id": "item-ladder", "path": "Garage > Ladder"}
+
+
+@pytest.mark.parametrize("bad", ["../tags", "a/b", ""])
+def test_write_tools_reject_bad_ids(writable, bad):
+    with pytest.raises(ToolError, match="invalid"):
+        server.homebox_create_item("x", bad)
+    with pytest.raises(ToolError, match="invalid"):
+        server.homebox_move_item(bad, "loc-garage")
+    assert writable.requests == []
+
+
+def test_write_tools_refused_when_writes_off(api):
+    with pytest.raises(ToolError, match="writes are off"):
+        server.homebox_create_item("Ladder", "loc-shelf")
+    assert api.requests == []

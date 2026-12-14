@@ -1,9 +1,10 @@
-"""HomeBox API client, read-only.
+"""HomeBox API client, read-only unless writes are switched on.
 
 A thin wrapper over httpx: ``HOMEBOX_URL`` and ``HOMEBOX_TOKEN`` from the
 environment, Bearer auth, JSON out. HomeBox API keys carry no scopes (a key can
-do anything its user can), so read-only is enforced here: the client has no
-method that sends anything but GET.
+do anything its user can), so read-only is enforced here: ``post`` and
+``patch`` refuse unless the client was built with ``allow_writes=True``, which
+``get_client`` sets only when ``HOMEBOX_ALLOW_WRITES=1``.
 """
 
 from __future__ import annotations
@@ -31,8 +32,13 @@ class HomeBoxError(ToolError):
 
 class HomeBoxClient:
     def __init__(
-        self, base_url: str, token: str, transport: httpx.BaseTransport | None = None
+        self,
+        base_url: str,
+        token: str,
+        transport: httpx.BaseTransport | None = None,
+        allow_writes: bool = False,
     ) -> None:
+        self.allow_writes = allow_writes
         self._http = httpx.Client(
             base_url=base_url.rstrip("/") + "/api/v1/",
             headers={"Authorization": f"Bearer {token}"},
@@ -41,20 +47,39 @@ class HomeBoxClient:
         )
 
     def get(self, path: str, params: dict | None = None) -> Any:
+        return self._send("GET", path, params=params)
+
+    def post(self, path: str, body: dict) -> Any:
+        return self._send("POST", path, json=body)
+
+    def patch(self, path: str, body: dict) -> Any:
+        return self._send("PATCH", path, json=body)
+
+    def _send(self, method: str, path: str, **kwargs: Any) -> Any:
+        if method != "GET" and not self.allow_writes:
+            raise HomeBoxError(
+                f"{method} {path} refused: writes are off (set HOMEBOX_ALLOW_WRITES=1)"
+            )
         try:
-            resp = self._http.get(path, params=params)
+            resp = self._http.request(method, path, **kwargs)
         except httpx.HTTPError as e:
-            raise HomeBoxError(f"GET {path} failed: {type(e).__name__}: {e}") from e
+            raise HomeBoxError(f"{method} {path} failed: {type(e).__name__}: {e}") from e
         if resp.status_code == 401:
             raise HomeBoxError("HomeBox rejected the token (HTTP 401): check HOMEBOX_TOKEN", 401)
         if resp.is_error:
             raise HomeBoxError(
-                f"GET {path} failed: HTTP {resp.status_code} {resp.text[:200]}", resp.status_code
+                f"{method} {path} failed: HTTP {resp.status_code} {resp.text[:200]}",
+                resp.status_code,
             )
         try:
             return resp.json()
         except ValueError as e:
-            raise HomeBoxError(f"GET {path} returned non-JSON: {resp.text[:200]}") from e
+            raise HomeBoxError(f"{method} {path} returned non-JSON: {resp.text[:200]}") from e
+
+
+def writes_enabled() -> bool:
+    """True when the environment opts in to writes with HOMEBOX_ALLOW_WRITES=1."""
+    return os.environ.get("HOMEBOX_ALLOW_WRITES") == "1"
 
 
 def get_client() -> HomeBoxClient:
@@ -65,5 +90,5 @@ def get_client() -> HomeBoxClient:
         token = os.environ.get("HOMEBOX_TOKEN")
         if not url or not token:
             raise HomeBoxError("HOMEBOX_URL and HOMEBOX_TOKEN must be set")
-        _client = HomeBoxClient(url, token)
+        _client = HomeBoxClient(url, token, allow_writes=writes_enabled())
     return _client
